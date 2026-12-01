@@ -1,3 +1,4 @@
+
 import React from "react";
 import { Text, StyleSheet, View } from "react-native";
 
@@ -29,10 +30,7 @@ export default function ChessPiece({ piece }) {
         allowFontScaling={false}
         style={[
           styles.piece,
-          {
-            color: isWhite ? "#FFFFFF" : "#000000",
-            textShadowColor: isWhite ? "#302316" : "#E5D7C2",
-          },
+          isWhite ? styles.whitePiece : styles.blackPiece,
         ]}
       >
         {symbol}
@@ -50,13 +48,24 @@ const styles = StyleSheet.create({
   },
 
   piece: {
-    fontSize: 38,
+    fontSize: 42,
     fontFamily: "serif",
     fontWeight: "bold",
-    textShadowOffset: {
-      width: 1,
-      height: 2,
-    },
-    textShadowRadius: 2,
+    textAlign: "center",
+    includeFontPadding: false,
+  },
+
+  whitePiece: {
+    color: "#FFFFFF",
+    textShadowColor: "#454545",
+    textShadowOffset: { width: 0.8, height: 0.8 },
+    textShadowRadius: 0,
+  },
+
+  blackPiece: {
+    color: "#252B35",
+    textShadowColor: "#FFFFFF",
+    textShadowOffset: { width: 0.6, height: 0.6 },
+    textShadowRadius: 0,
   },
 });

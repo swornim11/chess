@@ -16,20 +16,60 @@ export default function ChessBoard({
   legalTargets,
   onSquarePress,
   checkmatedKingSquare,
+  lastMove,
+  flipped = false,
 }) {
+  // Rotate rows and columns when playing as Black.
+  const displayedBoard = flipped
+    ? [...board]
+        .reverse()
+        .map((row) => [...row].reverse())
+    : board;
+
   return (
     <View style={styles.board}>
-      {board.map((row, rowIndex) => (
+      {displayedBoard.map((row, rowIndex) => (
         <View key={rowIndex} style={styles.row}>
           {row.map((piece, colIndex) => {
-            const square = String.fromCharCode(97 + colIndex) +
-              (8 - rowIndex);
+            // Convert displayed position to actual chess coordinates.
+            const actualRow = flipped ? 7 - rowIndex : rowIndex;
+            const actualCol = flipped ? 7 - colIndex : colIndex;
 
-            const isLight = (rowIndex + colIndex) % 2 === 0;
+            const square =
+              String.fromCharCode(97 + actualCol) +
+              (8 - actualRow);
+
+            const isLight =
+              (actualRow + actualCol) % 2 === 0;
+
             const isSelected = selected === square;
-            const isLegalTarget = legalTargets.includes(square);
+
+            const isLegalTarget =
+              legalTargets.includes(square);
+
             const isCheckmatedKing =
               checkmatedKingSquare === square;
+
+            // Last move highlighting.
+            const isLastMove =
+              lastMove &&
+              (lastMove.from === square ||
+                lastMove.to === square);
+
+            const isLastMoveFrom =
+              lastMove?.from === square;
+
+            const isLastMoveTo =
+              lastMove?.to === square;
+
+            // Display correct coordinates after rotation.
+            const showRank = flipped
+              ? colIndex === 7
+              : colIndex === 0;
+
+            const showFile = flipped
+              ? rowIndex === 0
+              : rowIndex === 7;
 
             return (
               <TouchableOpacity
@@ -42,8 +82,13 @@ export default function ChessBoard({
                       ? "#F0D9B5"
                       : "#B58863",
                   },
+
+                  isLastMove && styles.lastMoveSquare,
+
                   isSelected && styles.selectedSquare,
-                  isCheckmatedKing && styles.checkmatedSquare,
+
+                  isCheckmatedKing &&
+                    styles.checkmatedSquare,
                 ]}
                 onPress={() => onSquarePress(square)}
               >
@@ -51,14 +96,31 @@ export default function ChessBoard({
                   <ChessPiece piece={piece} />
                 )}
 
+                {/* Legal move indicator */}
                 {isLegalTarget && !piece && (
                   <View style={styles.moveDot} />
                 )}
 
+                {/* Capture indicator */}
                 {isLegalTarget && piece && (
                   <View style={styles.captureMark} />
                 )}
 
+                {/* Last move indicator */}
+                {isLastMove && (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.lastMoveOverlay,
+                      isLastMoveFrom &&
+                        styles.lastMoveFromOverlay,
+                      isLastMoveTo &&
+                        styles.lastMoveToOverlay,
+                    ]}
+                  />
+                )}
+
+                {/* Checkmate indicator */}
                 {isCheckmatedKing && (
                   <View
                     pointerEvents="none"
@@ -66,25 +128,31 @@ export default function ChessBoard({
                   />
                 )}
 
-                {colIndex === 0 && (
+                {/* Rank coordinates */}
+                {showRank && (
                   <Text
                     style={[
                       styles.coordinate,
-                      styles.rankCoordinate,
+                      flipped
+                        ? styles.rankRight
+                        : styles.rankLeft,
                     ]}
                   >
-                    {8 - rowIndex}
+                    {8 - actualRow}
                   </Text>
                 )}
 
-                {rowIndex === 7 && (
+                {/* File coordinates */}
+                {showFile && (
                   <Text
                     style={[
                       styles.coordinate,
-                      styles.fileCoordinate,
+                      flipped
+                        ? styles.fileTop
+                        : styles.fileBottom,
                     ]}
                   >
-                    {String.fromCharCode(97 + colIndex)}
+                    {String.fromCharCode(97 + actualCol)}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -117,14 +185,36 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
 
+  // Last move highlighting.
+  lastMoveSquare: {
+    backgroundColor: "#C8D98B",
+  },
+
+  lastMoveOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    pointerEvents: "none",
+  },
+
+  lastMoveFromOverlay: {
+    backgroundColor: "rgba(180, 210, 90, 0.30)",
+  },
+
+  lastMoveToOverlay: {
+    backgroundColor: "rgba(130, 190, 70, 0.48)",
+    borderWidth: 3,
+    borderColor: "rgba(75, 125, 35, 0.75)",
+  },
+
+  // Selected square.
   selectedSquare: {
     backgroundColor: "#F7EC59",
   },
 
+  // Checkmate square.
   checkmatedSquare: {
-    backgroundColor: "#C98282",
+    backgroundColor: "rgba(168, 95, 95, 0.35)",
+    borderWidth: 2,
     borderColor: "#A85F5F",
-backgroundColor: "rgba(168, 95, 95, 0.12)",
   },
 
   checkmateOverlay: {
@@ -134,6 +224,7 @@ backgroundColor: "rgba(168, 95, 95, 0.12)",
     backgroundColor: "rgba(229, 57, 53, 0.30)",
   },
 
+  // Legal moves.
   moveDot: {
     width: "28%",
     height: "28%",
@@ -148,21 +239,32 @@ backgroundColor: "rgba(168, 95, 95, 0.12)",
     borderRadius: 100,
   },
 
+  // Coordinates.
   coordinate: {
     position: "absolute",
     fontSize: 9,
     fontWeight: "800",
     color: "#302316",
-    zIndex: 2,
+    zIndex: 3,
   },
 
-  rankCoordinate: {
+  rankLeft: {
     top: 2,
     left: 3,
   },
 
-  fileCoordinate: {
+  rankRight: {
     bottom: 2,
     right: 3,
+  },
+
+  fileBottom: {
+    bottom: 2,
+    right: 3,
+  },
+
+  fileTop: {
+    top: 2,
+    left: 3,
   },
 });

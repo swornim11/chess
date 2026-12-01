@@ -17,12 +17,20 @@ import { Chess } from "chess.js";
 
 import ChessPiece from "../components/ChessPiece";
 import ChessBoard from "../components/ChessBoard";
+import WinnerPopup from "../components/WinnerPopup";
+import useChessSounds from "../components/useChessSounds";
 
 const INITIAL_FEN =
   "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 export default function PvP() {
   const router = useRouter();
+  const sounds = useChessSounds();
+
+  // Play PvP sound whenever this screen opens
+  useEffect(() => {
+    sounds.playPvp();
+  }, []);
 
   const [fen, setFen] = useState(INITIAL_FEN);
 
@@ -37,6 +45,11 @@ export default function PvP() {
   const [darkMode, setDarkMode] = useState(false);
 
   const [pendingPromotion, setPendingPromotion] = useState(null);
+
+  // Winner popup states
+  const [winnerPopupVisible, setWinnerPopupVisible] = useState(false);
+  const [winnerName, setWinnerName] = useState("");
+  const [winnerReason, setWinnerReason] = useState("");
 
   const [clocks, setClocks] = useState({
     white: 600,
@@ -81,6 +94,38 @@ export default function PvP() {
         border: "#E5D7C2",
       };
 
+  // Show winner popup
+  const showGameResult = (currentGame, timeoutWinner = null) => {
+    let resultWinner = "Draw";
+    let reason = "Game ended in a draw!";
+
+    if (timeoutWinner) {
+      resultWinner = timeoutWinner;
+      reason = "Opponent's time ran out!";
+    } else if (currentGame.isCheckmate()) {
+      resultWinner =
+        currentGame.turn() === "w" ? "Black" : "White";
+
+      reason = "Checkmate!";
+    } else if (currentGame.isStalemate()) {
+      reason = "Stalemate!";
+    } else if (currentGame.isInsufficientMaterial()) {
+      reason = "Insufficient material!";
+    } else if (currentGame.isThreefoldRepetition()) {
+      reason = "Threefold repetition!";
+    } else if (currentGame.isDraw()) {
+      reason = "Draw!";
+    }
+
+    setWinner(resultWinner);
+    setWinnerName(resultWinner);
+    setWinnerReason(reason);
+
+    setGameOver(true);
+    setPaused(false);
+    setWinnerPopupVisible(true);
+  };
+
   // Chess clock
   useEffect(() => {
     if (!isRunning) return;
@@ -100,13 +145,9 @@ export default function PvP() {
     if (!started || gameOver) return;
 
     if (clocks.white === 0) {
-      setWinner("Black");
-      setGameOver(true);
-      setPaused(false);
+      showGameResult(null, "Black");
     } else if (clocks.black === 0) {
-      setWinner("White");
-      setGameOver(true);
-      setPaused(false);
+      showGameResult(null, "White");
     }
   }, [clocks, started, gameOver]);
 
@@ -114,19 +155,10 @@ export default function PvP() {
   useEffect(() => {
     const currentGame = new Chess(fen);
 
-    if (currentGame.isGameOver()) {
-      setGameOver(true);
-      setPaused(false);
-
-      if (currentGame.isCheckmate()) {
-        setWinner(
-          currentGame.turn() === "w" ? "Black" : "White"
-        );
-      } else {
-        setWinner("Draw");
-      }
+    if (currentGame.isGameOver() && !gameOver) {
+      showGameResult(currentGame);
     }
-  }, [fen]);
+  }, [fen, gameOver]);
 
   // Format clock
   const formatTime = (seconds) => {
@@ -142,6 +174,8 @@ export default function PvP() {
 
   // Reset game
   const resetGame = () => {
+    sounds.playNewGame();
+
     setFen(INITIAL_FEN);
 
     setSelected(null);
@@ -154,6 +188,10 @@ export default function PvP() {
     setWinner("");
     setPendingPromotion(null);
 
+    setWinnerPopupVisible(false);
+    setWinnerName("");
+    setWinnerReason("");
+
     setClocks({
       white: 600,
       black: 600,
@@ -165,11 +203,13 @@ export default function PvP() {
     const currentGame = new Chess(fen);
 
     try {
-      currentGame.move({
+      const playedMove = currentGame.move({
         from,
         to,
         ...(promotion ? { promotion } : {}),
       });
+
+      sounds.playMove(playedMove, currentGame);
 
       setFen(currentGame.fen());
       setSelected(null);
@@ -434,6 +474,7 @@ export default function PvP() {
                 { backgroundColor: colors.primary },
               ]}
               onPress={() => {
+                sounds.playNewGame();
                 setStarted(true);
                 setPaused(false);
               }}
@@ -562,6 +603,16 @@ export default function PvP() {
           </View>
         </View>
       </Modal>
+
+      {/* Winner Popup */}
+      <WinnerPopup
+        visible={winnerPopupVisible}
+        winner={winnerName}
+        reason={winnerReason}
+        onNewGame={resetGame}
+        onViewBoard={() => setWinnerPopupVisible(false)}
+      />
+
     </SafeAreaView>
   );
 }

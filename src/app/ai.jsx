@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useRef } from "react";
 import {
   View,
@@ -8,10 +7,14 @@ import {
   ScrollView,
   ActivityIndicator,
 } from "react-native";
+
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Chess } from "chess.js";
 import Stockfish from "dawikk-stockfish";
+
 import ChessBoard from "../components/ChessBoard";
+import WinnerPopup from "../components/WinnerPopup";
+import useChessSounds from "../components/useChessSounds";
 
 const modes = [
   {
@@ -231,6 +234,7 @@ function getFallbackMove(chess, difficulty, aiColor) {
 }
 
 export default function AI() {
+  const sounds = useChessSounds();
   const gameRef = useRef(new Chess());
   const aiTimer = useRef(null);
 
@@ -245,12 +249,23 @@ export default function AI() {
 
   const [playerColor, setPlayerColor] = useState("w");
   const [fen, setFen] = useState(gameRef.current.fen());
+
   const [selected, setSelected] = useState(null);
   const [legalTargets, setLegalTargets] = useState([]);
   const [promotionMoves, setPromotionMoves] = useState([]);
   const [aiThinking, setAiThinking] = useState(false);
 
-  const [message, setMessage] = useState("Your turn — White plays first.");
+  // Latest move highlighting.
+  const [lastMove, setLastMove] = useState(null);
+
+  // Winner popup states.
+  const [winnerPopupVisible, setWinnerPopupVisible] = useState(false);
+  const [winnerName, setWinnerName] = useState("");
+  const [winnerReason, setWinnerReason] = useState("");
+
+  const [message, setMessage] = useState(
+    "Your turn — White plays first."
+  );
 
   const game = gameRef.current;
   const aiColor = playerColor === "w" ? "b" : "w";
@@ -273,8 +288,6 @@ export default function AI() {
         border: "#E5D7C2",
       };
 
-  const isGameOver = game.isGameOver();
-
   const checkmatedKingSquare = game.isCheck()
     ? game
         .board()
@@ -287,13 +300,28 @@ export default function AI() {
         )?.square
     : null;
 
+  // Update board and latest move.
   function updateGame() {
+    const history = gameRef.current.history({ verbose: true });
+    const previousMove = history[history.length - 1];
+
     setFen(gameRef.current.fen());
+
+    setLastMove(
+      previousMove
+        ? {
+            from: previousMove.from,
+            to: previousMove.to,
+          }
+        : null
+    );
+
     setSelected(null);
     setLegalTargets([]);
     setPromotionMoves([]);
   }
 
+  // Stop pending AI operations.
   function stopPendingAI() {
     generationRef.current += 1;
     enginePendingRef.current = null;
@@ -307,8 +335,50 @@ export default function AI() {
     setAiThinking(false);
   }
 
+  // Reset winner popup.
+  function resetWinnerPopup() {
+    setWinnerPopupVisible(false);
+    setWinnerName("");
+    setWinnerReason("");
+  }
+
+  // Detect checkmate and draws.
+  function showGameResult(currentGame, winner) {
+    if (currentGame.isCheckmate()) {
+      setWinnerName(winner);
+      setWinnerReason("Checkmate!");
+      setWinnerPopupVisible(true);
+      return true;
+    }
+
+    if (currentGame.isDraw()) {
+      let reason = "Game drawn!";
+
+      if (currentGame.isStalemate()) {
+        reason = "Draw by stalemate";
+      } else if (currentGame.isInsufficientMaterial()) {
+        reason = "Draw by insufficient material";
+      } else if (currentGame.isThreefoldRepetition()) {
+        reason = "Draw by threefold repetition";
+      } else if (
+        typeof currentGame.isDrawByFiftyMoves === "function" &&
+        currentGame.isDrawByFiftyMoves()
+      ) {
+        reason = "Draw by the fifty-move rule";
+      }
+
+      setWinnerName("Draw");
+      setWinnerReason(reason);
+      setWinnerPopupVisible(true);
+      return true;
+    }
+
+    return false;
+  }
+
   async function startNewGame(mode) {
     stopPendingAI();
+    resetWinnerPopup();
 
     let savedSide = "white";
 
@@ -329,18 +399,23 @@ export default function AI() {
           : "black"
         : savedSide;
 
-    const newPlayerColor = chosenSide === "white" ? "w" : "b";
+    const newPlayerColor =
+      chosenSide === "white" ? "w" : "b";
 
     playerColorRef.current = newPlayerColor;
     setPlayerColor(newPlayerColor);
 
     gameRef.current = new Chess();
+    sounds.playNewGame();
 
     setDifficulty(mode);
     setScreen("game");
+
     setSelected(null);
     setLegalTargets([]);
     setPromotionMoves([]);
+    setLastMove(null);
+
     setAiThinking(false);
     setFen(gameRef.current.fen());
 
@@ -361,27 +436,30 @@ export default function AI() {
 
   function returnToModes() {
     stopPendingAI();
+    resetWinnerPopup();
 
     setSelected(null);
     setLegalTargets([]);
     setPromotionMoves([]);
+    setLastMove(null);
+
     setScreen("modes");
   }
 
+  // Player makes a move.
   function makePlayerMove(move) {
     try {
-      game.move({
+      const playedMove = game.move({
         from: move.from,
         to: move.to,
         promotion: move.promotion || "q",
       });
 
+      sounds.playMove(playedMove, game);
       updateGame();
 
-      if (game.isCheckmate()) {
-        setMessage("Checkmate! You win!");
-      } else if (game.isDraw()) {
-        setMessage("Game drawn!");
+      if (showGameResult(game, "You")) {
+        setMessage("Game finished!");
       } else if (game.isCheck()) {
         setMessage("Check! AI king is under attack.");
       } else {
@@ -392,6 +470,38 @@ export default function AI() {
     }
   }
 
+  // Undo moves.
+  function undoMove() {
+    const currentGame = gameRef.current;
+    const history = currentGame.history();
+
+    if (history.length === 0) return;
+
+    stopPendingAI();
+    resetWinnerPopup();
+
+    const undoCount =
+      currentGame.turn() === playerColorRef.current
+        ? Math.min(2, history.length)
+        : 1;
+
+    for (let i = 0; i < undoCount; i++) {
+      currentGame.undo();
+    }
+
+    sounds.playUndo();
+    updateGame();
+
+    if (currentGame.isGameOver()) {
+      setMessage("Game over!");
+    } else if (currentGame.turn() === playerColorRef.current) {
+      setMessage("Your turn!");
+    } else {
+      setMessage("AI is thinking...");
+    }
+  }
+
+  // Handle board square presses.
   function handleSquarePress(square) {
     if (
       screen !== "game" ||
@@ -444,6 +554,7 @@ export default function AI() {
     makePlayerMove(move);
   }
 
+  // Apply AI move.
   function applyAIMove(move, expectedGeneration) {
     if (generationRef.current !== expectedGeneration) return;
 
@@ -464,21 +575,34 @@ export default function AI() {
     }
 
     try {
-      currentGame.move({
+      const playedMove = currentGame.move({
         from: move.from,
         to: move.to,
         promotion: move.promotion || "q",
       });
 
+      sounds.playMove(playedMove, currentGame);
+
+      const history = currentGame.history({ verbose: true });
+      const previousMove = history[history.length - 1];
+
       setFen(currentGame.fen());
+
+      setLastMove(
+        previousMove
+          ? {
+              from: previousMove.from,
+              to: previousMove.to,
+            }
+          : null
+      );
+
       setSelected(null);
       setLegalTargets([]);
       setPromotionMoves([]);
 
-      if (currentGame.isCheckmate()) {
-        setMessage("Checkmate! AI wins!");
-      } else if (currentGame.isDraw()) {
-        setMessage("Game drawn!");
+      if (showGameResult(currentGame, "AI")) {
+        setMessage("Game finished!");
       } else if (currentGame.isCheck()) {
         setMessage("Check! Your king is under attack.");
       } else {
@@ -492,7 +616,7 @@ export default function AI() {
     setAiThinking(false);
   }
 
-  // Register the Stockfish best-move listener once.
+  // Register Stockfish best-move listener once.
   useEffect(() => {
     const unsubscribe = Stockfish.addBestMoveListener((data) => {
       const pending = enginePendingRef.current;
@@ -541,15 +665,15 @@ export default function AI() {
   useEffect(() => {
     if (
       screen !== "game" ||
-      game.isGameOver() ||
-      game.turn() !== aiColor ||
+      gameRef.current.isGameOver() ||
+      gameRef.current.turn() !== aiColor ||
       promotionMoves.length > 0
     ) {
       return;
     }
 
     const currentGeneration = generationRef.current;
-    const currentFen = game.fen();
+    const currentFen = gameRef.current.fen();
 
     setAiThinking(true);
 
@@ -599,8 +723,8 @@ export default function AI() {
           aiColor,
         };
 
-        const moveTime = difficulty === "hard" ? 1500 : 4000;
-        const depth = difficulty === "hard" ? 12 : 18;
+        const moveTime = difficulty === "hard" ? 500 : 1000;
+        const depth = difficulty === "hard" ? 5 : 8;
 
         await Stockfish.getComputerMove(
           currentFen,
@@ -614,7 +738,6 @@ export default function AI() {
 
         enginePendingRef.current = null;
 
-        // Use the built-in search if Stockfish cannot start.
         const fallbackMove = getFallbackMove(
           gameRef.current,
           difficulty,
@@ -753,6 +876,8 @@ export default function AI() {
               legalTargets={legalTargets}
               onSquarePress={handleSquarePress}
               checkmatedKingSquare={checkmatedKingSquare}
+              lastMove={lastMove}
+              flipped={playerColor === "b"}
             />
           </View>
 
@@ -842,8 +967,29 @@ export default function AI() {
           {/* Game controls */}
           <View style={styles.controls}>
             <Pressable
+              onPress={undoMove}
+              disabled={game.history().length === 0}
+              style={[
+                styles.controlButton,
+                {
+                  backgroundColor: colors.card,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  opacity: game.history().length === 0 ? 0.4 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.controlText, { color: colors.text }]}>
+                ↶ Undo
+              </Text>
+            </Pressable>
+
+            <Pressable
               onPress={restartGame}
-              style={[styles.controlButton, { backgroundColor: colors.accent }]}
+              style={[
+                styles.controlButton,
+                { backgroundColor: colors.accent },
+              ]}
             >
               <Text style={styles.controlText}>Restart</Text>
             </Pressable>
@@ -860,12 +1006,21 @@ export default function AI() {
               ]}
             >
               <Text style={[styles.controlText, { color: colors.text }]}>
-                Change Mode
+                Modes
               </Text>
             </Pressable>
           </View>
         </View>
       )}
+
+      {/* Winner popup */}
+      <WinnerPopup
+        visible={winnerPopupVisible}
+        winner={winnerName}
+        reason={winnerReason}
+        onNewGame={restartGame}
+        onViewBoard={() => setWinnerPopupVisible(false)}
+      />
     </ScrollView>
   );
 }
@@ -981,7 +1136,7 @@ const styles = StyleSheet.create({
   controls: {
     width: "100%",
     flexDirection: "row",
-    gap: 12,
+    gap: 8,
   },
   controlButton: {
     flex: 1,
@@ -989,12 +1144,12 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
   },
   controlText: {
     color: "#FFFFFF",
     fontWeight: "bold",
-    fontSize: 14,
+    fontSize: 13,
   },
   promotionContainer: {
     width: "100%",
